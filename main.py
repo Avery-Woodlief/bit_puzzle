@@ -13,7 +13,7 @@ def choose(n, k):
 
 # Configuration
 
-REDIRECT_URL = "/projects"
+REDIRECT_URL = "#/projects"
 
 INITIAL_N = 4
 WIDTH = 600
