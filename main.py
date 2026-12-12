@@ -590,7 +590,8 @@ async def get_new_dimension(screen, clock, current_N, allow_cancel=False):
 # Main program
 
 async def main():
-    pygame.init()
+    pygame.display.init()
+    pygame.font.init()
 
     screen = pygame.display.set_mode((WIDTH, HEIGHT))
     clock = pygame.time.Clock()
