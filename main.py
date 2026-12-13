@@ -380,7 +380,7 @@ async def select_difficulty(screen, clock):
 
 
 def difficulty_rects():
-    button = pygame.Rect(WIDTH // 2 - 75, 8, 150, 34)
+    button = pygame.Rect(235, 8, 150, 34)
     options = {name: pygame.Rect(button.x, STATUS_HEIGHT + i * 34, button.width, 34)
                for i, name in enumerate(DIFFICULTIES)}
     return button, options
@@ -601,6 +601,9 @@ async def select_colors(screen, clock):
     swatches = [pygame.Rect(45 + i % 4 * 130, 190 + i // 4 * 75, 115, 62) for i in range(len(palette))]
     save = pygame.Rect(90, 460, 190, 65)
     cancel = pygame.Rect(320, 460, 190, 65)
+    shift = (WIDTH - 600) // 2
+    for rect in tabs + swatches + [save, cancel]:
+        rect.move_ip(shift, 0)
     selected = 0
     error = ''
     while True:
@@ -626,7 +629,7 @@ async def select_colors(screen, clock):
                         colors[selected] = palette[i]
                         error = ''
         screen.fill(BACKGROUND)
-        draw_text(screen, font, 'Choose square colors', (300, 55))
+        draw_text(screen, font, 'Choose square colors', (WIDTH // 2, 55))
         for i, rect in enumerate(tabs):
             draw_button(screen, font, f'State {i + 1}', rect)
             pygame.draw.rect(screen, colors[i], (rect.right - 48, rect.y + 18, 30, 30))
@@ -636,7 +639,7 @@ async def select_colors(screen, clock):
             pygame.draw.rect(screen, color, rect, border_radius=6)
             if color == colors[selected]:
                 pygame.draw.rect(screen, WHITE, rect, 4, border_radius=6)
-        draw_text(screen, font, error, (300, 435))
+        draw_text(screen, font, error, (WIDTH // 2, 435))
         draw_button(screen, font, 'Save', save)
         draw_button(screen, font, 'Cancel', cancel)
         pygame.display.flip()
@@ -711,7 +714,7 @@ async def main():
     dropdown_button, dropdown_options = difficulty_rects()
     N = INITIAL_N
     dimension_button = pygame.Rect(150, 8, 70, 34)
-    colors_button = pygame.Rect(380, 8, 90, 34)
+    colors_button = pygame.Rect(400, 8, 100, 34)
     font = pygame.font.Font(None, 28)
     dimension_font = pygame.font.Font(None, 24)
     moves_made = 0
@@ -819,7 +822,7 @@ async def main():
                         for row, col in path:
                             grid.body[row][col].flip_bit(grid)
                         moves_made += 1
-                        won = grid.count == N ** 2
+                        won = ((grid.count == N ** 2) or (grid.count == 0))
                         if won or moves_made >= max_moves:
                             game_in_progress = False
                             elapsed_ms = pygame.time.get_ticks() - start_time
