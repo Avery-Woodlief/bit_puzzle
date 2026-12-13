@@ -13,16 +13,18 @@ def choose(n, k):
 
 # Configuration
 
-REDIRECT_URL = "/#projects"
+REDIRECT_URL = "/#/projects"
 
 INITIAL_N = 4
-WIDTH = 600
+WIDTH = 850
 HEIGHT = 600
 
 DEFAULT_CELL_SIZE = 80
 STATUS_HEIGHT = 50
-MAX_GRID_SIZE = min(WIDTH, HEIGHT - STATUS_HEIGHT)
-MAX_N = MAX_GRID_SIZE // 5  # Minimum cell size: 5 pixels
+PREVIEW_WIDTH = 250
+GRID_AREA_WIDTH = WIDTH - PREVIEW_WIDTH
+MAX_GRID_SIZE = min(GRID_AREA_WIDTH - 20, HEIGHT - STATUS_HEIGHT - 20)
+MAX_N = 16
 EXACT_MAX_N = 6
 DIFFICULTIES = {"Easy": 2.0, "Medium": 1.5, "Hard": 1.25, "Expert": 1.0}
 
@@ -37,6 +39,7 @@ BACKGROUND = (20, 20, 20)
 BUTTON_COLOR = (60, 60, 60)
 BUTTON_HOVER = (90, 90, 90)
 PANEL_COLOR = (35, 35, 35)
+STATE_COLORS = [RED, BLUE]
 
 
 class Square:
@@ -177,13 +180,36 @@ class Grid:
 
         return moves
 
-    def calculate_max_moves(self, difficulty):
-        if self.dim <= EXACT_MAX_N:
-            moves = self.calculate_min_moves()
-        else:
-            moves = self.calculate_approximate_moves()
+    def calculate_path_budget(self):
+        # A constructive solution along a serpentine Hamiltonian path.
+        # A singleton can be flipped using a triple and its complementary pair.
+        if self.dim == 2:
+            return self.calculate_min_moves()
+        bits = [self.body[r][c].bit for r in range(self.dim)
+                for c in (range(self.dim) if r % 2 == 0 else range(self.dim - 1, -1, -1))]
+        # Cover zero runs with legal intervals.
+        # Here a run of length 1 costs two moves; longer runs can be split.
+        moves = 0
+        i = 0
+        while i < len(bits):
+            if bits[i]:
+                i += 1
+                continue
+            j = i
+            while j < len(bits) and not bits[j]:
+                j += 1
+            length = j - i
+            if length == 1:
+                moves += 2
+            else:
+                moves += math.ceil(length / self.dim)
+            i = j
+        # The old two-cell solution remains legal and is another upper bound.
+        pair_budget = self.calculate_min_moves() if self.dim <= EXACT_MAX_N else self.calculate_approximate_moves()
+        return min(moves, pair_budget)
 
-        return math.ceil(moves * DIFFICULTIES[difficulty])
+    def calculate_max_moves(self, difficulty):
+        return math.ceil(self.calculate_path_budget() * DIFFICULTIES[difficulty])
 
 
 # Grid functions
@@ -223,7 +249,7 @@ def draw_grid(screen, grid, cell_size, selected, offset_x, offset_y):
                 cell_size
             )
 
-            color = BLUE if square.flag else RED
+            color = STATE_COLORS[square.bit]
 
             pygame.draw.rect(screen, color, rect)
             pygame.draw.rect(screen, BORDER, rect, 1)
@@ -245,7 +271,7 @@ def initialize_game(N):
     grid_width = N * cell_size
     grid_height = N * cell_size
 
-    offset_x = (WIDTH - grid_width) // 2
+    offset_x = (GRID_AREA_WIDTH - grid_width) // 2
     offset_y = STATUS_HEIGHT + (HEIGHT - STATUS_HEIGHT - grid_height) // 2
 
     pygame.display.set_caption(f"Bit Grid - {N} x {N}")
@@ -381,18 +407,18 @@ async def play_again(screen, clock, won):
     small_font = pygame.font.Font(None, 26)
 
     panel = pygame.Rect(0, 0, 360, 200)
-    panel.center = (WIDTH // 2, HEIGHT // 2)
+    panel.center = (GRID_AREA_WIDTH // 2, HEIGHT // 2)
 
     yes_button = pygame.Rect(0, 0, 120, 45)
     no_button = pygame.Rect(0, 0, 120, 45)
 
     yes_button.center = (
-        WIDTH // 2 - 75,
-        HEIGHT // 2 + 50
-    )
+    GRID_AREA_WIDTH // 2 - 75,
+    HEIGHT // 2 + 50
+)
 
     no_button.center = (
-        WIDTH // 2 + 75,
+        GRID_AREA_WIDTH // 2 + 75,
         HEIGHT // 2 + 50
     )
 
@@ -443,14 +469,14 @@ async def play_again(screen, clock, won):
             screen,
             font,
             "You win!" if won else "Game over!",
-            (WIDTH // 2, HEIGHT // 2 - 60)
+            (GRID_AREA_WIDTH // 2, HEIGHT // 2 - 60)
         )
 
         draw_text(
             screen,
             small_font,
             "Would you like to play again?",
-            (WIDTH // 2, HEIGHT // 2 - 15)
+            (GRID_AREA_WIDTH // 2, HEIGHT // 2 - 15)
         )
 
         draw_button(screen, small_font, "Yes", yes_button)
@@ -466,125 +492,206 @@ async def play_again(screen, clock, won):
 
 async def get_new_dimension(screen, clock, current_N, allow_cancel=False):
     font = pygame.font.Font(None, 36)
-    small_font = pygame.font.Font(None, 26)
+    small_font = pygame.font.Font(None, 30)
+    new_N = max(2, min(MAX_N, current_N))
+    track = pygame.Rect(70, 290, WIDTH - 140, 12)
+    slider_area = track.inflate(48, 64)
+    minus = pygame.Rect(120, 355, 100, 65)
+    plus = pygame.Rect(WIDTH - 220, 355, 100, 65)
+    start_button = pygame.Rect(0, 450, 180, 65)
+    cancel_button = pygame.Rect(WIDTH // 2 + 15, 450, 180, 65)
+    start_button.centerx = WIDTH // 2 - 105 if allow_cancel else WIDTH // 2
+    active = None
+    pressed = None
 
-    text = str(current_N)
-    error = ""
-    replace_text = True
+    def set_from_x(x):
+        fraction = max(0.0, min(1.0, (x - track.left) / track.width))
+        return 2 + round(fraction * (MAX_N - 2))
 
-    input_rect = pygame.Rect(0, 0, 200, 50)
-    input_rect.center = (WIDTH // 2, HEIGHT // 2 - 20)
-
-    start_button = pygame.Rect(0, 0, 120, 45)
-    start_button.center = (WIDTH // 2, HEIGHT // 2 + 60)
-
-    cancel_button = pygame.Rect(WIDTH // 2 + 10, start_button.y, 120, 45)
-    if allow_cancel:
-        start_button.x = WIDTH // 2 - 130
+    def control_at(pos):
+        for name, rect in (("minus", minus), ("plus", plus), ("start", start_button), ("cancel", cancel_button)):
+            if name == "cancel" and not allow_cancel:
+                continue
+            if rect.collidepoint(pos):
+                return name
+        return None
 
     while True:
-
         for event in pygame.event.get():
-
             if event.type == pygame.QUIT:
                 return None
-
-            elif event.type == pygame.KEYDOWN:
-
+            if event.type == pygame.KEYDOWN:
                 if event.key == pygame.K_ESCAPE:
                     return current_N if allow_cancel else None
+                if event.key == pygame.K_RETURN:
+                    return new_N
+                if event.key in (pygame.K_LEFT, pygame.K_DOWN):
+                    new_N = max(2, new_N - 1)
+                elif event.key in (pygame.K_RIGHT, pygame.K_UP):
+                    new_N = min(MAX_N, new_N + 1)
+                continue
 
-                elif event.key == pygame.K_RETURN:
+            # Handle native touch and mouse input without duplicate touch clicks.
+            if event.type in (pygame.FINGERDOWN, pygame.FINGERMOTION, pygame.FINGERUP):
+                pointer = ("finger", event.finger_id)
+                pos = (event.x * WIDTH, event.y * HEIGHT)
+                down = event.type == pygame.FINGERDOWN
+                up = event.type == pygame.FINGERUP
+            elif event.type in (pygame.MOUSEBUTTONDOWN, pygame.MOUSEMOTION, pygame.MOUSEBUTTONUP):
+                if getattr(event, "touch", False):
+                    continue
+                if event.type != pygame.MOUSEMOTION and event.button != 1:
+                    continue
+                pointer = ("mouse", 0)
+                pos = event.pos
+                down = event.type == pygame.MOUSEBUTTONDOWN
+                up = event.type == pygame.MOUSEBUTTONUP
+            else:
+                continue
 
-                    if text.isascii() and text.isdigit():
-
-                        new_N = int(text)
-
-                        if 2 <= new_N <= MAX_N:
+            if down and active is None:
+                active = pointer
+                pressed = "slider" if slider_area.collidepoint(pos) else control_at(pos)
+                if pressed == "slider":
+                    new_N = set_from_x(pos[0])
+            elif pointer == active:
+                if pressed == "slider":
+                    new_N = set_from_x(pos[0])
+                if up:
+                    if pressed == control_at(pos):
+                        if pressed == "minus":
+                            new_N = max(2, new_N - 1)
+                        elif pressed == "plus":
+                            new_N = min(MAX_N, new_N + 1)
+                        elif pressed == "start":
                             return new_N
-
-                    error = f"Enter a number from 2 to {MAX_N}."
-
-                elif event.key == pygame.K_BACKSPACE:
-                    text = text[:-1]
-                    replace_text = False
-                    error = ""
-
-                elif event.unicode and event.unicode in "0123456789":
-
-                    if replace_text:
-                        text = ""
-                        replace_text = False
-
-                    if len(text) < 5:
-                        text += event.unicode
-
-                    error = ""
-
-            elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
-
-                if allow_cancel and cancel_button.collidepoint(event.pos):
-                    return current_N
-
-                if start_button.collidepoint(event.pos):
-
-                    if text.isascii() and text.isdigit():
-
-                        new_N = int(text)
-
-                        if 2 <= new_N <= MAX_N:
-                            return new_N
-
-                    error = f"Enter a number from 2 to {MAX_N}."
+                        elif pressed == "cancel":
+                            return current_N
+                    active = pressed = None
 
         screen.fill(BACKGROUND)
-
-        draw_text(
-            screen,
-            font,
-            "Enter grid dimension N:",
-            (WIDTH // 2, HEIGHT // 2 - 100)
-        )
-
-        pygame.draw.rect(screen, PANEL_COLOR, input_rect)
-        pygame.draw.rect(screen, WHITE, input_rect, 2)
-
-        draw_text(
-            screen,
-            font,
-            text,
-            input_rect.center
-        )
-
-        draw_button(
-            screen,
-            small_font,
-            "Start",
-            start_button
-        )
-
-        draw_text(
-            screen,
-            small_font,
-            f"Valid dimensions: 2 - {MAX_N}",
-            (WIDTH // 2, HEIGHT // 2 + 115)
-        )
-
-        draw_text(
-            screen,
-            small_font,
-            error,
-            (WIDTH // 2, HEIGHT // 2 + 150),
-            RED
-        )
-
+        draw_text(screen, font, "Select grid dimension", (WIDTH // 2, 135))
+        draw_text(screen, font, f"N: {new_N} x {new_N}", (WIDTH // 2, 220))
+        handle_x = track.left + round((new_N - 2) / (MAX_N - 2) * track.width)
+        pygame.draw.rect(screen, BUTTON_COLOR, track, border_radius=6)
+        pygame.draw.rect(screen, BLUE, (track.left, track.top, handle_x - track.left, track.height), border_radius=6)
+        pygame.draw.circle(screen, WHITE, (handle_x, track.centery), 23)
+        pygame.draw.circle(screen, BLUE, (handle_x, track.centery), 19)
+        draw_text(screen, small_font, "2", (track.left, 335))
+        draw_text(screen, small_font, str(MAX_N), (track.right, 335))
+        draw_button(screen, font, "-", minus)
+        draw_button(screen, font, "+", plus)
+        draw_button(screen, small_font, "Start", start_button)
         if allow_cancel:
             draw_button(screen, small_font, "Cancel", cancel_button)
-
         pygame.display.flip()
         clock.tick(FPS)
-
         await asyncio.sleep(0)
+
+
+# Color settings
+
+async def select_colors(screen, clock):
+    palette = [(220, 50, 50), (50, 100, 220), (30, 170, 90), (240, 180, 40),
+               (155, 75, 220), (240, 110, 35), (35, 190, 200), (230, 90, 160),
+               (245, 245, 245), (80, 80, 80), (125, 85, 45), (130, 190, 65)]
+    colors = STATE_COLORS.copy()
+    font = pygame.font.Font(None, 32)
+    tabs = [pygame.Rect(45, 100, 245, 65), pygame.Rect(310, 100, 245, 65)]
+    swatches = [pygame.Rect(45 + i % 4 * 130, 190 + i // 4 * 75, 115, 62) for i in range(len(palette))]
+    save = pygame.Rect(90, 460, 190, 65)
+    cancel = pygame.Rect(320, 460, 190, 65)
+    selected = 0
+    error = ''
+    while True:
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                return False
+            if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
+                return True
+            if event.type == pygame.MOUSEBUTTONUP and event.button == 1:
+                pos = event.pos
+                if cancel.collidepoint(pos):
+                    return True
+                if save.collidepoint(pos):
+                    if colors[0] != colors[1]:
+                        STATE_COLORS[:] = colors
+                        return True
+                    error = 'Choose two different colors.'
+                for i, rect in enumerate(tabs):
+                    if rect.collidepoint(pos):
+                        selected = i
+                for i, rect in enumerate(swatches):
+                    if rect.collidepoint(pos):
+                        colors[selected] = palette[i]
+                        error = ''
+        screen.fill(BACKGROUND)
+        draw_text(screen, font, 'Choose square colors', (300, 55))
+        for i, rect in enumerate(tabs):
+            draw_button(screen, font, f'State {i + 1}', rect)
+            pygame.draw.rect(screen, colors[i], (rect.right - 48, rect.y + 18, 30, 30))
+            if i == selected:
+                pygame.draw.rect(screen, WHITE, rect, 4, border_radius=6)
+        for color, rect in zip(palette, swatches):
+            pygame.draw.rect(screen, color, rect, border_radius=6)
+            if color == colors[selected]:
+                pygame.draw.rect(screen, WHITE, rect, 4, border_radius=6)
+        draw_text(screen, font, error, (300, 435))
+        draw_button(screen, font, 'Save', save)
+        draw_button(screen, font, 'Cancel', cancel)
+        pygame.display.flip()
+        clock.tick(FPS)
+        await asyncio.sleep(0)
+
+
+def extend_path(path, cell, N):
+    if cell is None or not path or cell == path[-1]:
+        return
+    if len(path) > 1 and cell == path[-2]:
+        path.pop()
+    elif len(path) < N and cell not in path and is_adjacent(path[-1], cell):
+        path.append(cell)
+
+
+def draw_path(screen, path, cell_size, offset_x, offset_y):
+    points = [(offset_x + c * cell_size + cell_size // 2,
+               offset_y + r * cell_size + cell_size // 2) for r, c in path]
+    if len(points) > 1:
+        pygame.draw.lines(screen, BORDER, False, points, 8)
+        pygame.draw.lines(screen, WHITE, False, points, 4)
+    for point in points:
+        pygame.draw.circle(screen, BORDER, point, 6)
+        pygame.draw.circle(screen, WHITE, point, 4)
+
+
+def draw_shape_preview(screen, font, move_history, path, N):
+    panel = pygame.Rect(GRID_AREA_WIDTH, STATUS_HEIGHT + 10, PREVIEW_WIDTH - 10, HEIGHT - STATUS_HEIGHT - 20)
+    pygame.draw.rect(screen, PANEL_COLOR, panel, border_radius=10)
+    pygame.draw.rect(screen, BUTTON_COLOR, panel, 1, border_radius=10)
+    #draw_text(screen, font, "Shape", (panel.centerx, panel.top + 25))
+    #draw_text(screen, font, f"Moves: {len(move_history)}", (panel.centerx, panel.bottom - 25))
+    if not move_history and not path:
+        #draw_text(screen, font, "Select squares", panel.center)
+        return
+
+    area = panel.inflate(-24, -100)
+    scale = min(36, (area.width - 12) / (N - 1), (area.height - 12) / (N - 1))
+    center = (N - 1) / 2
+    line_width = max(2, min(5, round(scale / 4)))
+    radius = max(2, min(5, round(scale / 4)))
+
+    def draw_selection(selection, color):
+        points = [(round(area.centerx + (c - center) * scale),
+                   round(area.centery + (r - center) * scale)) for r, c in selection]
+        if len(points) > 1:
+            pygame.draw.lines(screen, color, False, points, line_width)
+        for point in points:
+            pygame.draw.circle(screen, color, point, radius)
+
+    for selection in move_history:
+        draw_selection(selection, WHITE)
+    if path:
+        draw_selection(path, (130, 200, 255))
 
 
 # Main program
@@ -604,6 +711,7 @@ async def main():
     dropdown_button, dropdown_options = difficulty_rects()
     N = INITIAL_N
     dimension_button = pygame.Rect(150, 8, 70, 34)
+    colors_button = pygame.Rect(380, 8, 90, 34)
     font = pygame.font.Font(None, 28)
     dimension_font = pygame.font.Font(None, 24)
     moves_made = 0
@@ -616,8 +724,9 @@ async def main():
     max_moves = grid.calculate_max_moves(difficulty)
     start_time = pygame.time.get_ticks()
 
-    first_cell = None
-    second_cell = None
+    path = []
+    move_history = []
+    last_pos = None
 
     dragging = False
     running = True
@@ -638,7 +747,7 @@ async def main():
             # Change grid dimension without changing difficulty.
             elif event.type == pygame.MOUSEBUTTONUP and event.button == 1 and game_in_progress and dimension_button.collidepoint(event.pos) and not dragging:
                 dropdown_open = False
-                first_cell = second_cell = None
+                path.clear()
                 dragging = False
                 paused_at = pygame.time.get_ticks()
                 new_N = await get_new_dimension(screen, clock, N, allow_cancel=True)
@@ -648,6 +757,7 @@ async def main():
                 if new_N != N:
                     N = new_N
                     grid, cell_size, offset_x, offset_y = initialize_game(N)
+                    move_history = []
                     max_moves = grid.calculate_max_moves(difficulty)
                     moves_made = 0
                     start_time = pygame.time.get_ticks()
@@ -660,7 +770,7 @@ async def main():
 
             # Consume dropdown clicks before they can reach the grid.
             elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1 and game_in_progress and (dropdown_open or dropdown_button.collidepoint(event.pos)):
-                first_cell = second_cell = None
+                path.clear()
                 dragging = False
                 if dropdown_button.collidepoint(event.pos):
                     dropdown_open = not dropdown_open
@@ -670,6 +780,7 @@ async def main():
                     if chosen is not None and chosen != difficulty:
                         difficulty = chosen
                         grid, cell_size, offset_x, offset_y = initialize_game(N)
+                        move_history = []
                         max_moves = grid.calculate_max_moves(difficulty)
                         moves_made = 0
                         start_time = pygame.time.get_ticks()
@@ -677,78 +788,50 @@ async def main():
                         won = False
                         game_in_progress = True
 
-            # Begin selection
+            elif event.type == pygame.MOUSEBUTTONUP and event.button == 1 and colors_button.collidepoint(event.pos) and not dragging:
+                dropdown_open = False
+                paused_at = pygame.time.get_ticks()
+                running = await select_colors(screen, clock)
+                start_time += pygame.time.get_ticks() - paused_at
+                break
+
+            # Begin a path.
             elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1 and game_in_progress:
+                cell = get_cell(event.pos, cell_size, N, offset_x, offset_y)
+                path = [cell] if cell is not None else []
+                dragging = bool(path)
+                last_pos = event.pos
 
-                first_cell = get_cell(
-                    event.pos,
-                    cell_size,
-                    N,
-                    offset_x,
-                    offset_y
-                )
-
-                second_cell = None
-                dragging = first_cell is not None
-
-            # Update selection while dragging
-            elif event.type == pygame.MOUSEMOTION and dragging and game_in_progress:
-
-                current_cell = get_cell(
-                    event.pos,
-                    cell_size,
-                    N,
-                    offset_x,
-                    offset_y
-                )
-
-                if current_cell is not None and is_adjacent(first_cell, current_cell):
-                    second_cell = current_cell
-                else:
-                    second_cell = None
-
-            # Flip selected squares
-            elif event.type == pygame.MOUSEBUTTONUP and event.button == 1 and game_in_progress:
-
-                if dragging:
-
-                    second_cell = get_cell(
-                        event.pos,
-                        cell_size,
-                        N,
-                        offset_x,
-                        offset_y
-                    )
-
-                    if second_cell is not None and is_adjacent(first_cell, second_cell):
-
-                        row1, col1 = first_cell
-                        row2, col2 = second_cell
-
-                        grid.body[row1][col1].flip_bit(grid)
-                        grid.body[row2][col2].flip_bit(grid)
-
+            elif event.type in (pygame.MOUSEMOTION, pygame.MOUSEBUTTONUP) and dragging and game_in_progress:
+                if event.type == pygame.MOUSEBUTTONUP and event.button != 1:
+                    continue
+                # Sample intermediate positions so fast straight swipes do not skip cells.
+                x, y = event.pos
+                px, py = last_pos
+                steps = max(1, math.ceil(max(abs(x - px), abs(y - py)) / max(1, cell_size / 4)))
+                for i in range(1, steps + 1):
+                    pos = (round(px + (x - px) * i / steps), round(py + (y - py) * i / steps))
+                    extend_path(path, get_cell(pos, cell_size, N, offset_x, offset_y), N)
+                last_pos = event.pos
+                if event.type == pygame.MOUSEBUTTONUP:
+                    if len(path) >= 2:
+                        move_history.append(path.copy())
+                        for row, col in path:
+                            grid.body[row][col].flip_bit(grid)
                         moves_made += 1
-
                         won = grid.count == N ** 2
-
                         if won or moves_made >= max_moves:
                             game_in_progress = False
                             elapsed_ms = pygame.time.get_ticks() - start_time
-
-                first_cell = None
-                second_cell = None
-                dragging = False
+                    path.clear()
+                    dragging = False
 
         if not running:
             break
 
         # Render grid
 
-        selected = {
-            cell for cell in (first_cell, second_cell)
-            if cell is not None
-        }
+        selected = set(path)
 
         screen.fill(BACKGROUND)
 
@@ -761,11 +844,15 @@ async def main():
             offset_y
         )
 
+        draw_path(screen, path, cell_size, offset_x, offset_y)
+        draw_shape_preview(screen, dimension_font, move_history, path if dragging else [], N)
+
         if game_in_progress:
             elapsed_ms = pygame.time.get_ticks() - start_time
 
         draw_status(screen, font, moves_made, max_moves, elapsed_ms)
         draw_button(screen, dimension_font, f"N: {N}", dimension_button)
+        draw_button(screen, dimension_font, "Colors", colors_button)
         draw_difficulty(screen, font, difficulty, dropdown_open)
 
         pygame.display.flip()
@@ -785,12 +872,12 @@ async def main():
                     N = new_N
 
                     grid, cell_size, offset_x, offset_y = initialize_game(N)
+                    move_history = []
 
 
 
 
-                    first_cell = None
-                    second_cell = None
+                    path.clear()
 
                     dragging = False
                     game_in_progress = True
